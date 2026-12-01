@@ -1,6 +1,6 @@
 /**
- * MCP Server for GUI.for.Cores（GFC/GFS）v1.0.0
- * 把 RESTful-Api v1 的业务能力映射为 MCP tools。
+ * MCP Server for GUI.for.Cores（GFC/GFS）v1.1.0
+ * 把 RESTful-Api v1 的业务能力映射为 MCP tools，并支持操作当前程序 WebView 页面。
  * 传输：Plugins.StartServer，JSON-only Streamable HTTP，/mcp，协议 2025-06-18，无 session。
  * 扩展：业务工具写在 tools；共享辅助方法写在 Utils 并用 Utils.xxx 调用。
  */
@@ -351,11 +351,10 @@ export default (Plugin) => {
       for (const key of schema?.required || []) {
         if (!Object.hasOwn(args, key)) return 'Missing param: ' + key
       }
-      if (properties.mode?.enum && args.mode !== undefined && !properties.mode.enum.includes(args.mode)) {
-        return 'Invalid param: mode'
-      }
-      if (properties.type?.enum && args.type !== undefined && !properties.type.enum.includes(args.type)) {
-        return 'Invalid param: type'
+      for (const [key, prop] of Object.entries(properties)) {
+        if (prop?.enum && args[key] !== undefined && !prop.enum.includes(args[key])) {
+          return 'Invalid param: ' + key
+        }
       }
       return ''
     },
@@ -372,6 +371,1285 @@ export default (Plugin) => {
       }))
     }
   }
+
+  const PageControl = (() => {
+    const clean = (text) =>
+      String(text ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    const truncateText = (text, maxLength, label = '内容', hint) => {
+      const value = String(text ?? '')
+      const limit = Math.floor(maxLength)
+      if (!Number.isFinite(maxLength) || limit <= 0 || value.length <= limit) return value
+      const marker = `\n\n...[${label}已截断：原始 ${value.length} 字符。${hint || '请缩小查询范围或筛选字段后重试'}]...\n\n`
+      if (marker.length >= limit) return marker.slice(0, limit)
+      const available = limit - marker.length
+      const headLength = Math.ceil(available * 0.75)
+      const tailLength = available - headLength
+      return value.slice(0, headLength) + marker + (tailLength > 0 ? value.slice(-tailLength) : '')
+    }
+    const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD'])
+    const STRUCTURAL_TAGS = new Set(['MAIN', 'NAV', 'HEADER', 'FOOTER', 'FORM', 'DIALOG', 'SECTION', 'UL', 'OL', 'TABLE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6'])
+    const STRUCTURAL_ROLES = new Set(['navigation', 'main', 'dialog', 'tablist', 'menu', 'toolbar', 'region', 'complementary', 'banner', 'contentinfo'])
+    const INTERACTIVE_ROLES = new Set([
+      'button',
+      'link',
+      'menuitem',
+      'menuitemcheckbox',
+      'menuitemradio',
+      'option',
+      'radio',
+      'checkbox',
+      'switch',
+      'tab',
+      'textbox',
+      'combobox',
+      'listbox',
+      'slider',
+      'spinbutton',
+      'searchbox'
+    ])
+    let refs = new Map()
+    let cursorX = null
+    let cursorY = null
+    let gestureToken = 0
+    let hoveredEl = null
+
+    const isInteractive = (el) => {
+      const tag = el.tagName
+      if (tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'SELECT' || tag === 'TEXTAREA') return true
+      if (tag === 'A' && el.hasAttribute('href')) return true
+      if (tag === 'INPUT') return (el.getAttribute('type') || 'text').toLowerCase() !== 'hidden'
+      if (el.isContentEditable) return true
+      const role = el.getAttribute('role')
+      if (role && INTERACTIVE_ROLES.has(role)) return true
+      const tab = el.getAttribute('tabindex')
+      return tab !== null && Number(tab) >= 0
+    }
+
+    const isStructural = (el) => STRUCTURAL_TAGS.has(el.tagName) || STRUCTURAL_ROLES.has(el.getAttribute('role') || '')
+
+    const isShown = (el) => {
+      if (!el.isConnected) return false
+      if (el.hidden) return false
+      const style = getComputedStyle(el)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0') return false
+      const rect = el.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0
+    }
+
+    const inViewport = (el) => {
+      const rect = el.getBoundingClientRect()
+      return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth
+    }
+
+    const ownText = (el) => {
+      let text = ''
+      for (const node of el.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE) text += node.nodeValue
+      }
+      return clean(text)
+    }
+
+    const elementName = (el) => {
+      const aria = clean(el.getAttribute('aria-label') || '')
+      if (aria) return aria.slice(0, 80)
+      const labelledby = el.getAttribute('aria-labelledby')
+      if (labelledby) {
+        const text = clean(
+          labelledby
+            .split(/\s+/)
+            .map((id) => document.getElementById(id)?.innerText || '')
+            .join(' ')
+        )
+        if (text) return text.slice(0, 80)
+      }
+      const label = clean(el.labels?.[0]?.innerText || '')
+      if (label) return label.slice(0, 80)
+      const title = clean(el.getAttribute('title') || '')
+      if (title && (isInteractive(el) || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) {
+        return title.slice(0, 80)
+      }
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return ''
+      if (/^H[1-6]$/.test(el.tagName) || isInteractive(el) || el.children.length === 0) return clean(el.innerText || '').slice(0, 80)
+      return ownText(el).slice(0, 80)
+    }
+
+    const roleOf = (el) => {
+      const explicit = el.getAttribute('role')
+      if (explicit) return explicit
+      if (el.tagName === 'INPUT') {
+        const type = (el.getAttribute('type') || 'text').toLowerCase()
+        if (type === 'checkbox') return 'checkbox'
+        if (type === 'radio') return 'radio'
+        if (type === 'button' || type === 'submit' || type === 'reset') return 'button'
+        if (type === 'hidden') return ''
+        if (type === 'search') return 'searchbox'
+        return 'textbox'
+      }
+      if (el.isContentEditable) return 'textbox'
+      return (
+        {
+          A: 'link',
+          BUTTON: 'button',
+          SELECT: 'combobox',
+          TEXTAREA: 'textbox',
+          SUMMARY: 'button',
+          IMG: 'image',
+          NAV: 'navigation',
+          MAIN: 'main',
+          FORM: 'form',
+          DIALOG: 'dialog',
+          TABLE: 'table',
+          UL: 'list',
+          OL: 'list',
+          HEADER: 'banner',
+          FOOTER: 'contentinfo',
+          H1: 'heading',
+          H2: 'heading',
+          H3: 'heading',
+          H4: 'heading',
+          H5: 'heading',
+          H6: 'heading'
+        }[el.tagName] || el.tagName.toLowerCase()
+      )
+    }
+
+    const stateOf = (el) => {
+      const state = []
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') state.push('disabled')
+      const checked = el.getAttribute('aria-checked')
+      if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) state.push(el.checked ? 'checked' : 'unchecked')
+      else if (checked === 'true') state.push('checked')
+      else if (checked === 'false') state.push('unchecked')
+      if (el.getAttribute('aria-expanded') === 'true') state.push('expanded')
+      if (el.getAttribute('aria-expanded') === 'false') state.push('collapsed')
+      if (el.getAttribute('aria-selected') === 'true') state.push('selected')
+      if (el.getAttribute('aria-pressed') === 'true') state.push('pressed')
+      const secret = el instanceof HTMLInputElement && el.type === 'password'
+      if (secret) state.push('password')
+      else if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.type !== 'checkbox' && el.type !== 'radio' && el.value) {
+        state.push(`value=${JSON.stringify(clean(el.value).slice(0, 40))}`)
+      }
+      if (el instanceof HTMLSelectElement && el.value) {
+        state.push(`value=${JSON.stringify(clean(el.selectedOptions?.[0]?.text || el.value).slice(0, 40))}`)
+      }
+      const placeholder = clean(el.getAttribute('placeholder') || '')
+      if (placeholder) state.push(`placeholder=${JSON.stringify(placeholder.slice(0, 40))}`)
+      return state
+    }
+
+    const format = (el, kind) => {
+      if (el.tagName === 'IFRAME') return `iframe ${JSON.stringify(el.getAttribute('src') || '')} 跨源不可操作`
+      const role = kind === 'text' ? 'text' : roleOf(el)
+      const name = elementName(el)
+      const parts = [role || el.tagName.toLowerCase()]
+      if (name) parts.push(JSON.stringify(name))
+      if (/^H[1-6]$/.test(el.tagName)) parts.push(`level=${el.tagName.slice(1)}`)
+      parts.push(...stateOf(el))
+      return parts.join(' ')
+    }
+
+    const brief = (el) => {
+      const rect = el.getBoundingClientRect()
+      return `${format(el)} @${Math.round(rect.left)},${Math.round(rect.top)}`
+    }
+
+    const findAgentLayer = () => {
+      const mark = document.querySelector('[data-gui-agent]')
+      if (!mark) return null
+      let el = mark
+      const viewportArea = Math.max(1, window.innerWidth * window.innerHeight)
+      while (el.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement) {
+        const parent = el.parentElement
+        const hasBigSibling = [...parent.children].some((child) => {
+          if (child === el || child.contains(mark)) return false
+          const rect = child.getBoundingClientRect()
+          return (rect.width * rect.height) / viewportArea > 0.3
+        })
+        if (hasBigSibling) break
+        const rect = parent.getBoundingClientRect()
+        if ((rect.width * rect.height) / viewportArea > 0.92) break
+        el = parent
+      }
+      return el
+    }
+
+    const createContext = () => {
+      const layer = findAgentLayer()
+      return {
+        layer,
+        isAgent(el) {
+          return !!(layer && el && (el === layer || layer.contains(el)))
+        }
+      }
+    }
+
+    const queryAllDeep = (selector, root = document) => {
+      let matched
+      try {
+        matched = [...root.querySelectorAll(selector)]
+      } catch (error) {
+        throw new Error(`选择器无效：${error?.message || error}`)
+      }
+      for (const el of root.querySelectorAll('*')) {
+        if (el.shadowRoot) matched.push(...queryAllDeep(selector, el.shadowRoot))
+      }
+      return matched
+    }
+
+    const eachElement = (visitor, root = document) => {
+      for (const el of root.querySelectorAll('*')) {
+        visitor(el)
+        if (el.shadowRoot) eachElement(visitor, el.shadowRoot)
+      }
+    }
+
+    const textScore = (el, needle) => {
+      const fields = [clean(el.getAttribute('aria-label') || ''), clean(el.getAttribute('placeholder') || ''), clean(el.getAttribute('alt') || ''), ownText(el)]
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+        fields.push(clean(el.labels?.[0]?.innerText || ''))
+      }
+      const values = fields.map((item) => item.toLowerCase()).filter(Boolean)
+      if (values.some((item) => item === needle)) return 2
+      const interactive = isInteractive(el)
+      if (!(interactive || el.children.length === 0)) return 0
+      if (values.some((item) => item.includes(needle))) return 1
+      if (!interactive) return 0
+      const name = clean(el.innerText || '').toLowerCase()
+      if (name === needle) return 2
+      if (name.includes(needle)) return 1
+      return 0
+    }
+
+    const preferOuter = (list) => list.filter((el) => !list.some((other) => other !== el && other.contains(el)))
+
+    const isOperatingChrome = (el) => !!el.closest?.('[data-gui-agent-effect], [data-gui-mcp-effect]')
+
+    const visibleTargets = (list, ctx) => list.filter((el) => el.isConnected && !ctx.isAgent(el) && !isOperatingChrome(el) && isShown(el))
+
+    const findMatches = (args, ctx) => {
+      if (args.ref !== undefined && args.ref !== null && args.ref !== '') {
+        const el = refs.get(Number(args.ref))
+        return el ? [el] : []
+      }
+      if (args.selector) return visibleTargets(queryAllDeep(String(args.selector)), ctx)
+      if (args.text) {
+        const needle = clean(args.text).toLowerCase()
+        if (!needle) throw new Error('text 不能为空')
+        const exact = []
+        const partial = []
+        eachElement((el) => {
+          if (ctx.isAgent(el)) return
+          const score = textScore(el, needle)
+          if (score === 2) exact.push(el)
+          else if (score === 1) partial.push(el)
+        })
+        return visibleTargets(preferOuter(exact.length ? exact : partial), ctx)
+      }
+      return null
+    }
+
+    const hasTarget = (args) =>
+      (args.ref !== undefined && args.ref !== null && args.ref !== '') || !!args.selector || (args.text !== undefined && args.text !== null && args.text !== '')
+
+    const ambiguous = (list) => {
+      const lines = list.slice(0, 8).map((el, index) => `${index}. ${brief(el)}`)
+      return `匹配到 ${list.length} 个元素，请改用 snapshot 的 ref，或传入 index：\n${lines.join('\n')}`
+    }
+
+    const resolve = (args, ctx) => {
+      if (!hasTarget(args)) throw new Error('需要 ref、selector 或 text')
+      if (args.ref !== undefined && args.ref !== null && args.ref !== '') {
+        const el = refs.get(Number(args.ref))
+        if (!el || !el.isConnected) throw new Error('ref 已失效或不存在，请重新 snapshot')
+        if (ctx.isAgent(el)) throw new Error('不能操作 Agent 自己的窗口')
+        return el
+      }
+      const list = findMatches(args, ctx) || []
+      if (!list.length) throw new Error('没有匹配到可见元素')
+      if (list.length === 1) return list[0]
+      if (args.index === undefined || args.index === null || args.index === '') throw new Error(ambiguous(list))
+      const el = list[Number(args.index)]
+      if (!el) throw new Error(`index 超出范围，共 ${list.length} 个`)
+      return el
+    }
+
+    const snapshot = (args, ctx) => {
+      refs = new Map()
+      const limit = Math.min(400, Math.max(1, Math.floor(Number(args.limit) || 250)))
+      const scope = args.scope === 'all' ? 'all' : 'viewport'
+      const lines = []
+      let omitted = 0
+      const emit = (el, depth, kind) => {
+        if (scope === 'viewport' && !inViewport(el)) {
+          if (kind === 'interactive') omitted++
+          return
+        }
+        const id = refs.size + 1
+        refs.set(id, el)
+        lines.push(`${'  '.repeat(Math.min(depth, 6))}[${id}] ${format(el, kind)}`)
+      }
+      const walk = (el, depth) => {
+        if (lines.length >= limit || ctx.isAgent(el) || isOperatingChrome(el) || SKIP_TAGS.has(el.tagName) || !isShown(el)) return
+        if (el.tagName === 'IFRAME') {
+          emit(el, depth, 'iframe')
+          return
+        }
+        const interactive = isInteractive(el)
+        const structural = !interactive && isStructural(el)
+        const textBlock = !interactive && !structural && el.children.length === 0 && !!ownText(el)
+        if (interactive || structural || textBlock) emit(el, depth, interactive ? 'interactive' : textBlock ? 'text' : 'structural')
+        if (interactive || el.tagName === 'SVG') return
+        const next = depth + (structural ? 1 : 0)
+        if (el.shadowRoot) {
+          for (const child of el.shadowRoot.children) walk(child, next)
+        }
+        for (const child of el.children) walk(child, next)
+      }
+      if (document.body) walk(document.body, 0)
+      return [
+        `页面${document.title ? ' ' + JSON.stringify(clean(document.title)) : ''} ${location.href}`,
+        `视口 ${window.innerWidth}x${window.innerHeight}，范围 ${scope}，元素 ${lines.length}${ctx.layer ? '，已排除 Agent 窗口' : ''}`,
+        ...lines,
+        omitted ? `视口外还有 ${omitted} 个可交互元素。可 scroll，或用 scope "all"。` : '',
+        lines.length >= limit ? `已达到上限 ${limit}。可提高 limit（最大 400），或用 query 缩小范围。` : ''
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
+
+    const query = async (args, ctx) => {
+      if (!args.selector && (args.text === undefined || args.text === null || args.text === '')) throw new Error('query 需要 selector 或 text')
+      const list = findMatches(args, ctx) || []
+      if (!list.length) return '没有匹配到可见元素'
+      if (list.length === 1) {
+        const motion = await beginGesture(list[0], 'hover', 0, 0, false)
+        if (motion) await motion
+      }
+      const shown = list.slice(0, 30).map((el, index) => `${index}. ${brief(el)}`)
+      if (list.length > 30) shown.push(`另有 ${list.length - 30} 个未列出`)
+      return shown.join('\n')
+    }
+
+    const read = async (args, ctx) => {
+      const el = resolve(args, ctx)
+      const motion = await beginGesture(el, 'hover', 0, 0, false)
+      if (motion) await motion
+      const secret = el instanceof HTMLInputElement && el.type === 'password'
+      const text = secret ? '' : clean(el.innerText || '')
+      const value = secret
+        ? '(password)'
+        : el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
+          ? clean(el.value || '')
+          : ''
+      return truncateText(
+        [format(el), value ? `value: ${value}` : '', text ? `text: ${text}` : ''].filter(Boolean).join('\n'),
+        8000,
+        '页面文本',
+        '请改用更具体的 selector。'
+      )
+    }
+
+    const withoutInert = async (fn) => {
+      const mark = document.querySelector('[data-gui-agent]')
+      const nodes = [...document.querySelectorAll('[inert]')].filter((node) => !(mark && node.contains(mark)))
+      for (const node of nodes) node.inert = false
+      try {
+        return await fn()
+      } finally {
+        for (const node of nodes) node.inert = true
+      }
+    }
+
+    // Vue 监听的是原型上的 value setter，直接给 el.value 赋值不会更新绑定。
+    const setNativeValue = (el, value) => {
+      const prototype =
+        el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : el instanceof HTMLSelectElement
+            ? HTMLSelectElement.prototype
+            : HTMLInputElement.prototype
+      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set
+      if (setter) setter.call(el, value)
+      else el.value = value
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }))
+      el.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+
+    const selectOption = (el, value) => {
+      const needle = clean(value)
+      const option = [...el.options].find((item) => item.value === value || clean(item.text) === needle || clean(item.label) === needle)
+      if (!option) throw new Error(`没有选项 ${JSON.stringify(needle)}`)
+      if (option.disabled) throw new Error('选项已禁用')
+      setNativeValue(el, option.value)
+      return `已选择 ${JSON.stringify(clean(option.text) || option.value)}`
+    }
+
+    const click = (args, ctx) =>
+      act(async () => {
+        const el = resolve(args, ctx)
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') throw new Error('元素已禁用')
+        if (el instanceof HTMLInputElement && el.type === 'file') throw new Error('不能通过工具选择本地文件')
+        const motion = await beginGesture(el, 'click')
+        placePointer(el)
+        const anchor = el.closest?.('a[href]')
+        const href = anchor?.getAttribute('href')
+        const leaves = href !== null && href !== undefined && !href.startsWith('#')
+        const form = el.form || el.closest?.('form')
+        const block = (event) => event.preventDefault()
+        if (form) form.addEventListener('submit', block)
+        if (anchor && leaves) anchor.addEventListener('click', block)
+        try {
+          el.click()
+        } finally {
+          if (form) form.removeEventListener('submit', block)
+          if (anchor && leaves) anchor.removeEventListener('click', block)
+        }
+        if (motion) await motion
+        return `已点击 ${format(el)}${leaves ? '，已阻止离开当前页面' : ''}`
+      })
+
+    // CodeEditor 的 update:modelValue 防抖 300ms。提前离开时，父组件会用旧值把文档盖回去。
+    const codeMirrorEditors = (el) => {
+      const editors = []
+      const seen = new Set()
+      const add = (node) => {
+        if (!node || seen.has(node)) return
+        seen.add(node)
+        const content = node.classList?.contains('cm-content') ? node : node.querySelector?.('.cm-content')
+        const view = content?.cmTile?.root?.view
+        if (view?.state?.doc && typeof view.dispatch === 'function') editors.push({ view, content })
+      }
+      add(el.closest?.('.cm-editor'))
+      add(el.closest?.('.cm-content'))
+      add(el)
+      for (const node of el.querySelectorAll?.('.cm-editor') || []) add(node)
+      return editors
+    }
+
+    const fill = (args, ctx) =>
+      act(async () => {
+        let el = resolve(args, ctx)
+        const editors = codeMirrorEditors(el)
+        const codeEditor = editors.find((item) => item.content?.isContentEditable) || null
+        if (editors.length && !codeEditor) throw new Error('编辑器不可编辑')
+        if (
+          !(el instanceof HTMLInputElement) &&
+          !(el instanceof HTMLTextAreaElement) &&
+          !(el instanceof HTMLSelectElement) &&
+          !el.isContentEditable &&
+          !codeEditor
+        ) {
+          const inner = el.querySelector('input, textarea, select, [contenteditable="true"]')
+          if (inner) el = inner
+        }
+        if (el instanceof HTMLInputElement && el.type === 'file') throw new Error('不能通过工具选择本地文件')
+        if (el.disabled || el.readOnly) throw new Error('元素不可编辑')
+        if (
+          !(el instanceof HTMLInputElement) &&
+          !(el instanceof HTMLTextAreaElement) &&
+          !(el instanceof HTMLSelectElement) &&
+          !el.isContentEditable &&
+          !codeEditor
+        ) {
+          throw new Error('目标不是可填写的输入框')
+        }
+        const value = args.value === undefined || args.value === null ? '' : String(args.value)
+        const typing =
+          el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? 'click' : el instanceof HTMLSelectElement ? 'click' : 'type'
+        const field = codeEditor?.content || el
+        const motion = await beginGesture(field, typing)
+        field.focus?.({ preventScroll: true })
+        if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+          const want = !/^(false|0|off|no|unchecked)$/i.test(value)
+          if (el.checked !== want) el.click()
+          if (motion) await motion
+          return `已将 ${format(el)} 设为 ${el.checked ? 'checked' : 'unchecked'}`
+        }
+        if (el instanceof HTMLSelectElement) {
+          const message = selectOption(el, value)
+          if (motion) await motion
+          return message
+        }
+        if (codeEditor) {
+          const doc = codeEditor.view.state.doc
+          if (doc.toString() !== value) {
+            codeEditor.view.dispatch({ changes: { from: 0, to: doc.length, insert: value } })
+          }
+          if (motion) await motion
+          await sleep(320)
+          return `已填写 ${format(codeEditor.content || el)}`
+        }
+        if (el.isContentEditable) {
+          el.textContent = value
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }))
+          if (motion) await motion
+          return `已填写 ${format(el)}`
+        }
+        setNativeValue(el, value)
+        if (motion) await motion
+        if (el instanceof HTMLInputElement && el.type === 'password') return '已填写密码框'
+        return `已填写 ${format(el)} 为 ${JSON.stringify(value.slice(0, 80))}`
+      })
+
+    const select = (args, ctx) =>
+      act(async () => {
+        let el = resolve(args, ctx)
+        if (!(el instanceof HTMLSelectElement)) el = el.querySelector?.('select') || el
+        if (!(el instanceof HTMLSelectElement)) throw new Error('目标不是 select，自定义下拉框请用 click')
+        if (args.value === undefined || args.value === null) throw new Error('select 需要 value')
+        const motion = await beginGesture(el, 'click')
+        const message = selectOption(el, String(args.value))
+        if (motion) await motion
+        return message
+      })
+
+    const press = (args, ctx) =>
+      act(async () => {
+        const rawKey = String(args.key || '')
+        if (!rawKey) throw new Error('press 需要 key')
+        const key = rawKey === 'Space' ? ' ' : rawKey
+        const el = hasTarget(args) ? resolve(args, ctx) : document.activeElement || document.body
+        if (ctx.isAgent(el)) throw new Error('不能操作 Agent 自己的窗口')
+        const motion = await beginGesture(el, 'click')
+        el.focus?.({ preventScroll: true })
+        const code =
+          key === ' '
+            ? 'Space'
+            : key.length === 1 && /[a-z]/i.test(key)
+              ? `Key${key.toUpperCase()}`
+              : key.length === 1 && /[0-9]/.test(key)
+                ? `Digit${key}`
+                : key
+        const init = { key, code, bubbles: true, cancelable: true }
+        el.dispatchEvent(new KeyboardEvent('keydown', init))
+        const editable =
+          !el.readOnly &&
+          !el.disabled &&
+          (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && /^(text|search|url|tel|password|email|number)$/i.test(el.type || 'text')))
+        if (editable && (key === 'Backspace' || key.length === 1)) {
+          const start = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length
+          const end = typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length
+          const next =
+            key === 'Backspace'
+              ? el.value.slice(0, start === end ? Math.max(0, start - 1) : start) + el.value.slice(end)
+              : el.value.slice(0, start) + key + el.value.slice(end)
+          setNativeValue(el, next)
+        }
+        el.dispatchEvent(new KeyboardEvent('keyup', init))
+        if (motion) await motion
+        return `已按下 ${rawKey}`
+      })
+
+    const scrollable = (el) => {
+      let node = el || null
+      while (node && node !== document.documentElement) {
+        const style = getComputedStyle(node)
+        const can = /(auto|scroll|overlay)/.test(`${style.overflowY} ${style.overflowX}`)
+        if (can && (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1)) return node
+        node = node.parentElement
+      }
+      return document.scrollingElement || document.documentElement
+    }
+
+    const animateScroll = async (node, left, top) => {
+      if (!node) return
+      const maxLeft = Math.max(0, node.scrollWidth - node.clientWidth)
+      const maxTop = Math.max(0, node.scrollHeight - node.clientHeight)
+      const destLeft = Math.min(maxLeft, Math.max(0, left))
+      const destTop = Math.min(maxTop, Math.max(0, top))
+      const startLeft = node.scrollLeft
+      const startTop = node.scrollTop
+      const deltaX = destLeft - startLeft
+      const deltaY = destTop - startTop
+      const distance = Math.hypot(deltaX, deltaY)
+      if (distance < 1) return
+      if (reducedMotion() || distance < 2) {
+        node.scrollTo({ left: destLeft, top: destTop, behavior: 'instant' })
+        return
+      }
+      const duration = Math.round(Math.min(640, Math.max(220, distance * 0.45)))
+      const start = performance.now()
+      await new Promise((resolve) => {
+        const step = (now) => {
+          const t = Math.min(1, (now - start) / duration)
+          const eased = 1 - (1 - t) ** 3
+          node.scrollTo({
+            left: startLeft + deltaX * eased,
+            top: startTop + deltaY * eased,
+            behavior: 'instant'
+          })
+          if (t < 1) requestAnimationFrame(step)
+          else resolve()
+        }
+        requestAnimationFrame(step)
+      })
+    }
+
+    // 已经完整可见的元素不再挪到正中，避免每次点击都跳一下。
+    const reveal = async (el) => {
+      const scrollingElement = document.scrollingElement || document.documentElement
+      const chain = []
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        const style = getComputedStyle(node)
+        const scrollY = /(auto|scroll|overlay)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1
+        const scrollX = /(auto|scroll|overlay)/.test(style.overflowX) && node.scrollWidth > node.clientWidth + 1
+        if (scrollY || scrollX || node === scrollingElement) chain.push(node)
+      }
+      if (
+        !chain.includes(scrollingElement) &&
+        (scrollingElement.scrollHeight > scrollingElement.clientHeight + 1 || scrollingElement.scrollWidth > scrollingElement.clientWidth + 1)
+      ) {
+        chain.push(scrollingElement)
+      }
+      for (const container of chain) {
+        const rect = el.getBoundingClientRect()
+        const viewport = container === scrollingElement || container === document.documentElement || container === document.body
+        const box = viewport
+          ? { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight, width: window.innerWidth, height: window.innerHeight }
+          : container.getBoundingClientRect()
+        const fits = rect.height <= box.height + 1 && rect.width <= box.width + 1
+        const fully = fits && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1 && rect.left >= box.left - 1 && rect.right <= box.right + 1
+        if (fully) continue
+        const deltaY = rect.height > box.height ? rect.top - box.top : rect.top + rect.height / 2 - (box.top + box.height / 2)
+        let deltaX = 0
+        if (rect.width > box.width) deltaX = rect.left - box.left
+        else if (rect.left < box.left) deltaX = rect.left - box.left
+        else if (rect.right > box.right) deltaX = rect.right - box.right
+        if (Math.abs(deltaX) < 2 && Math.abs(deltaY) < 2) continue
+        await animateScroll(container, container.scrollLeft + deltaX, container.scrollTop + deltaY)
+      }
+    }
+
+    const scrollPage = async (args, ctx) => {
+      const el = hasTarget(args) ? resolve(args, ctx) : null
+      if (!args.to && args.dx === undefined && args.dy === undefined) {
+        if (!el) throw new Error('scroll 需要 ref、selector、text，或 dx、dy、to')
+        const motion = await beginGesture(el, 'hover')
+        if (motion) await motion
+        return withSnapshot(`已将元素滚入视口：${format(el)}`)
+      }
+      if (args.to && args.to !== 'top' && args.to !== 'bottom') throw new Error('to 只能是 top 或 bottom')
+      let aimed = false
+      if (el) aimed = await aim(el, false)
+      else {
+        await moveCursor(window.innerWidth / 2, window.innerHeight / 2)
+        aimed = true
+      }
+      const distanceX = Number(args.dx) || 0
+      const distanceY = args.to === 'top' ? -80 : args.to === 'bottom' ? 80 : Number(args.dy) || 0
+      const target = scrollable(el)
+      const motion = aimed ? playCursor('scroll', distanceX, distanceY) : null
+      const nextLeft = args.to ? 0 : target.scrollLeft + distanceX
+      const nextTop = args.to === 'top' ? 0 : args.to === 'bottom' ? target.scrollHeight : target.scrollTop + distanceY
+      await animateScroll(target, nextLeft, nextTop)
+      if (motion) await motion
+      return withSnapshot(`已滚动到 top=${Math.round(target.scrollTop)} left=${Math.round(target.scrollLeft)}`)
+    }
+
+    // mouseenter 不冒泡。下拉和提示的监听在父节点上，只对目标派发 mouseover 不会打开。
+    const ancestorChain = (el) => {
+      const chain = []
+      for (let node = el; node && node.nodeType === 1; node = node.parentElement) chain.push(node)
+      return chain
+    }
+    const pointerInit = (x, y, related) => ({
+      bubbles: false,
+      cancelable: true,
+      composed: true,
+      view: window,
+      clientX: x,
+      clientY: y,
+      screenX: x,
+      screenY: y,
+      button: 0,
+      buttons: 0,
+      relatedTarget: related || null,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true
+    })
+    const dispatchHover = (type, node, init) => {
+      const bubbles =
+        type === 'mouseover' || type === 'mouseout' || type === 'mousemove' || type === 'pointerover' || type === 'pointerout' || type === 'pointermove'
+      const eventInit = { ...init, bubbles }
+      if (type.startsWith('pointer')) node.dispatchEvent(new PointerEvent(type, eventInit))
+      else node.dispatchEvent(new MouseEvent(type, eventInit))
+    }
+    const placePointer = (el) => {
+      if (!el?.isConnected) return
+      const rect = el.getBoundingClientRect()
+      const x = rect.left + Math.max(rect.width, 1) / 2
+      const y = rect.top + Math.max(rect.height, 1) / 2
+      const previous = hoveredEl?.isConnected ? hoveredEl : null
+      if (previous === el) {
+        const move = pointerInit(x, y, null)
+        dispatchHover('pointermove', el, move)
+        dispatchHover('mousemove', el, move)
+        return
+      }
+      const nextChain = ancestorChain(el)
+      const prevChain = previous ? ancestorChain(previous) : []
+      let shared = 0
+      while (shared < prevChain.length && shared < nextChain.length && prevChain[prevChain.length - 1 - shared] === nextChain[nextChain.length - 1 - shared])
+        shared++
+      const leave = pointerInit(x, y, el)
+      for (let i = 0; i < prevChain.length - shared; i++) {
+        const node = prevChain[i]
+        if (i === 0) {
+          dispatchHover('pointerout', node, leave)
+          dispatchHover('mouseout', node, leave)
+        }
+        dispatchHover('pointerleave', node, leave)
+        dispatchHover('mouseleave', node, leave)
+      }
+      const enter = pointerInit(x, y, previous)
+      dispatchHover('pointerover', el, enter)
+      dispatchHover('mouseover', el, enter)
+      for (let i = nextChain.length - shared - 1; i >= 0; i--) {
+        dispatchHover('pointerenter', nextChain[i], enter)
+        dispatchHover('mouseenter', nextChain[i], enter)
+      }
+      const move = pointerInit(x, y, null)
+      dispatchHover('pointermove', el, move)
+      dispatchHover('mousemove', el, move)
+      hoveredEl = el
+    }
+
+    const hover = (args, ctx) =>
+      act(async () => {
+        const el = resolve(args, ctx)
+        const motion = await beginGesture(el, 'hover')
+        placePointer(el)
+        await sleep(0)
+        if (motion) await motion
+        return `已悬停 ${format(el)}`
+      })
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+    const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+
+    const ensureCursor = () => {
+      ensureChromeStyle()
+      const cursorHtml =
+        '<div class="gui-mcp-cursor-ring"></div><svg class="gui-mcp-cursor-pointer" viewBox="0 0 17 19" width="17" height="19" aria-hidden="true" overflow="visible"><path d="M1.8 1.4 1.8 16.6 14.6 10.8Z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="miter" paint-order="stroke"/></svg>'
+      let cursor = document.getElementById('gui-mcp-cursor')
+      if (cursor) {
+        if (!cursor.innerHTML.includes('M1.8 1.4')) cursor.innerHTML = cursorHtml
+        raiseStatus()
+        return cursor
+      }
+      cursor = document.createElement('div')
+      cursor.id = 'gui-mcp-cursor'
+      cursor.setAttribute('data-gui-mcp-effect', '')
+      cursor.setAttribute('aria-hidden', 'true')
+      cursor.innerHTML = cursorHtml
+      document.documentElement.appendChild(cursor)
+      raiseStatus()
+      return cursor
+    }
+
+    // 先无过渡地放到起点，再开过渡。否则指针第一次会从左上角跳到目标。
+    const moveCursor = async (x, y) => {
+      const cursor = ensureCursor()
+      const fromX = cursorX ?? window.innerWidth / 2
+      const fromY = cursorY ?? window.innerHeight / 2
+      const targetX = Math.round(x)
+      const targetY = Math.round(y)
+      const distance = Math.hypot(targetX - fromX, targetY - fromY)
+      const duration = reducedMotion() || distance < 2 ? 0 : Math.round(Math.min(520, Math.max(180, distance * 0.55)))
+      if (cursorX === null || duration === 0) {
+        cursor.style.transition = 'none'
+        cursor.style.transform = `translate(${duration === 0 ? targetX : fromX}px, ${duration === 0 ? targetY : fromY}px)`
+      }
+      if (duration === 0) {
+        cursorX = targetX
+        cursorY = targetY
+        return
+      }
+      void cursor.offsetWidth
+      cursor.style.transition = `transform ${duration}ms cubic-bezier(0.22, 0.61, 0.36, 1)`
+      cursor.style.transform = `translate(${targetX}px, ${targetY}px)`
+      cursorX = targetX
+      cursorY = targetY
+      await sleep(duration + 40)
+    }
+
+    const aim = async (el, scroll = true) => {
+      if (!el?.isConnected || !el.getBoundingClientRect) return false
+      if (scroll) await reveal(el)
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      const rect = el.getBoundingClientRect()
+      if (rect.width < 1 && rect.height < 1) return false
+      const x = Math.min(window.innerWidth - 2, Math.max(2, rect.left + rect.width / 2))
+      const y = Math.min(window.innerHeight - 2, Math.max(2, rect.top + rect.height / 2))
+      await moveCursor(x, y)
+      return true
+    }
+
+    // 指针先到位，动画开始后立刻返回，调用方在这一拍里执行真正的点击或输入。
+    const beginGesture = async (el, kind, nudgeX = 0, nudgeY = 0, scroll = true) => {
+      if (!(await aim(el, scroll))) return null
+      return playCursor(kind, nudgeX, nudgeY)
+    }
+
+    const playCursor = async (kind, nudgeX = 0, nudgeY = 0) => {
+      const cursor = ensureCursor()
+      const token = ++gestureToken
+      if (kind === 'scroll') {
+        const length = Math.hypot(nudgeX, nudgeY) || 1
+        const scale = 18 / length
+        cursor.style.setProperty('--nudge-x', `${Math.round(nudgeX * scale)}px`)
+        cursor.style.setProperty('--nudge-y', `${Math.round(nudgeY * scale)}px`)
+      }
+      cursor.classList.remove('is-click', 'is-hover', 'is-type', 'is-scroll')
+      void cursor.offsetWidth
+      cursor.classList.add(`is-${kind}`)
+      const duration = reducedMotion() ? 0 : { click: 320, hover: 420, type: 460, scroll: 360 }[kind] || 320
+      if (duration) await sleep(duration)
+      if (token === gestureToken) cursor.classList.remove(`is-${kind}`)
+    }
+
+    const settle = async () => {
+      const tick = globalThis.Vue?.nextTick
+      const flush = async () => {
+        if (typeof tick !== 'function') return
+        try {
+          await tick()
+        } catch {
+          // Vue 不可用时只等浏览器绘制。
+        }
+      }
+      // 点击触发的更新可能再排队一次子组件渲染，只等一拍会拍到旧页面。
+      await flush()
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+      await flush()
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    }
+
+    const withSnapshot = async (message) => {
+      await settle()
+      let shot = ''
+      try {
+        shot = snapshot({}, createContext())
+      } catch {
+        return message
+      }
+      return `${message}\n\n操作后的页面（已附带最新 snapshot，不要再为刷新调用 snapshot）：\n${shot}`
+    }
+
+    const act = async (fn) => withSnapshot(await withoutInert(fn))
+
+    const waitFor = async (args, ctx) => {
+      const timeout = Math.min(10000, Math.max(0, Math.floor(Number(args.timeout) || 1000)))
+      const found = async (el) => {
+        const motion = await beginGesture(el, 'hover')
+        if (motion) await motion
+        return withSnapshot(`元素已出现：${brief(el)}`)
+      }
+      if (!hasTarget(args)) {
+        await sleep(timeout)
+        return withSnapshot(`已等待 ${timeout}ms`)
+      }
+      const start = Date.now()
+      do {
+        const list = findMatches(args, ctx) || []
+        if (list.length === 1) return found(list[0])
+        if (list.length > 1 && args.index !== undefined && args.index !== null && args.index !== '') {
+          const el = list[Number(args.index)]
+          if (el) return found(el)
+        }
+        if (list.length > 1) return ambiguous(list)
+        if (Date.now() - start >= timeout) break
+        await sleep(100)
+      } while (Date.now() - start < timeout)
+      throw new Error(`等待超时（${timeout}ms）`)
+    }
+
+    const effectCss = `
+  #gui-mcp-operating {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 2147483647 !important;
+    pointer-events: none !important;
+    overflow: hidden !important;
+  }
+  #gui-mcp-operating .gui-mcp-edge {
+    position: absolute !important;
+    pointer-events: none !important;
+    background-size: 200% 200%;
+    animation: gui-mcp-flow 2.4s linear infinite;
+  }
+  #gui-mcp-operating .gui-mcp-edge-top,
+  #gui-mcp-operating .gui-mcp-edge-bottom {
+    left: 0;
+    right: 0;
+    height: 5px;
+    background-image: linear-gradient(90deg, #ff4d6a, #ff9f1a, #ffe14d, #2ee59d, #3ecbff, #7a6cff, #ff4d9a, #ff4d6a);
+    box-shadow: 0 0 14px rgba(62, 203, 255, 0.7);
+  }
+  #gui-mcp-operating .gui-mcp-edge-top { top: 0; }
+  #gui-mcp-operating .gui-mcp-edge-bottom { bottom: 0; animation-direction: reverse; }
+  #gui-mcp-operating .gui-mcp-edge-left,
+  #gui-mcp-operating .gui-mcp-edge-right {
+    top: 0;
+    bottom: 0;
+    width: 5px;
+    background-image: linear-gradient(180deg, #ff4d6a, #ff9f1a, #ffe14d, #2ee59d, #3ecbff, #7a6cff, #ff4d9a, #ff4d6a);
+    box-shadow: 0 0 14px rgba(255, 77, 154, 0.7);
+  }
+  #gui-mcp-operating .gui-mcp-edge-left { left: 0; }
+  #gui-mcp-operating .gui-mcp-edge-right { right: 0; animation-direction: reverse; }
+  @keyframes gui-mcp-flow {
+    to { background-position: 200% 200%; }
+  }
+  #gui-mcp-cursor {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    z-index: 2147483647 !important;
+    width: 0 !important;
+    height: 0 !important;
+    pointer-events: none !important;
+    will-change: transform;
+  }
+  #gui-mcp-cursor .gui-mcp-cursor-pointer {
+    position: absolute;
+    left: -1.8px;
+    top: -1.4px;
+    overflow: visible;
+    transform-origin: 1.8px 1.4px; /* mac-arrow */
+    filter: drop-shadow(0 0.5px 0.6px rgba(0, 0, 0, 0.45));
+  }
+  #gui-mcp-cursor .gui-mcp-cursor-ring {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 36px;
+    height: 36px;
+    margin: -18px 0 0 -18px;
+    border: 2px solid #3ecbff;
+    border-radius: 50%;
+    box-shadow: 0 0 12px rgba(62, 203, 255, 0.85);
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  #gui-mcp-cursor.is-click .gui-mcp-cursor-ring { animation: gui-mcp-ripple 320ms ease-out; }
+  #gui-mcp-cursor.is-click .gui-mcp-cursor-pointer { animation: gui-mcp-press 320ms ease-out; }
+  #gui-mcp-cursor.is-hover .gui-mcp-cursor-ring {
+    border-color: #ffe14d;
+    box-shadow: 0 0 12px rgba(255, 225, 77, 0.85);
+    animation: gui-mcp-ripple 420ms ease-out;
+  }
+  #gui-mcp-cursor.is-type .gui-mcp-cursor-ring {
+    border-color: #2ee59d;
+    box-shadow: 0 0 12px rgba(46, 229, 157, 0.85);
+    animation: gui-mcp-ripple 460ms ease-out;
+  }
+  #gui-mcp-cursor.is-type .gui-mcp-cursor-pointer { animation: gui-mcp-type 460ms ease-in-out; }
+  #gui-mcp-cursor.is-scroll .gui-mcp-cursor-ring {
+    border-color: #ff9f1a;
+    box-shadow: 0 0 12px rgba(255, 159, 26, 0.85);
+    animation: gui-mcp-ripple 360ms ease-out;
+  }
+  #gui-mcp-cursor.is-scroll .gui-mcp-cursor-pointer { animation: gui-mcp-nudge 360ms ease-in-out; }
+  @keyframes gui-mcp-ripple {
+    0% { opacity: 0.9; transform: scale(0.15); }
+    100% { opacity: 0; transform: scale(1.7); }
+  }
+  @keyframes gui-mcp-press {
+    0% { transform: scale(1); }
+    35% { transform: scale(0.76); }
+    100% { transform: scale(1); }
+  }
+  @keyframes gui-mcp-type {
+    0%, 100% { transform: translate(0, 0); }
+    30% { transform: translate(4px, 2px); }
+    60% { transform: translate(0, 0); }
+    80% { transform: translate(3px, 1px); }
+  }
+  @keyframes gui-mcp-nudge {
+    0%, 100% { transform: translate(0, 0); }
+    45% { transform: translate(var(--nudge-x, 0px), var(--nudge-y, 16px)); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #gui-mcp-operating .gui-mcp-edge { animation: none; }
+    #gui-mcp-cursor,
+    #gui-mcp-cursor .gui-mcp-cursor-ring,
+    #gui-mcp-cursor .gui-mcp-cursor-pointer { animation: none !important; transition: none !important; }
+  }
+  `.trim()
+
+    const ensureChromeStyle = () => {
+      let style = document.getElementById('gui-mcp-operating-style')
+      if (!style) {
+        style = document.createElement('style')
+        style.id = 'gui-mcp-operating-style'
+        ;(document.head || document.documentElement).appendChild(style)
+      }
+      if (!style.textContent.includes('mac-arrow')) style.textContent = effectCss
+    }
+
+    const clearEffect = () => {
+      cursorX = null
+      cursorY = null
+      pageOperating = false
+      if (typeof document === 'undefined') return
+      document.getElementById('gui-mcp-operating')?.remove()
+      document.getElementById('gui-mcp-cursor')?.remove()
+      document.getElementById('gui-mcp-operating-style')?.remove()
+      clearStatus()
+    }
+
+    const statusCss = `
+  #gui-mcp-status {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    z-index: 2147483647;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(72vw, 560px);
+    box-sizing: border-box;
+    margin: 0;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background:
+      linear-gradient(rgba(18, 18, 22, 0.94), rgba(18, 18, 22, 0.94)) padding-box,
+      linear-gradient(90deg, #ff4d6a, #ff9f1a, #ffe14d, #2ee59d, #3ecbff, #7a6cff) border-box;
+    color: #fff;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+    font: 13px/1.3 system-ui, sans-serif;
+    pointer-events: auto;
+    user-select: none;
+    transform: translateX(-50%);
+  }
+  #gui-mcp-status .gui-mcp-status-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #3ecbff;
+    box-shadow: 0 0 8px #3ecbff;
+    animation: gui-mcp-status-pulse 1.2s ease-in-out infinite;
+  }
+  #gui-mcp-status[data-tone="warn"] .gui-mcp-status-dot,
+  #gui-mcp-status[data-tone="confirm"] .gui-mcp-status-dot { background: #ffe14d; box-shadow: 0 0 8px #ffe14d; }
+  #gui-mcp-status[data-tone="error"] .gui-mcp-status-dot { background: #ff4d6a; box-shadow: 0 0 8px #ff4d6a; animation: none; }
+  #gui-mcp-status[data-tone="done"] .gui-mcp-status-dot { background: #2ee59d; box-shadow: 0 0 8px #2ee59d; animation: none; }
+  #gui-mcp-status .gui-mcp-status-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #gui-mcp-status button {
+    flex: none;
+    width: auto;
+    margin: 0;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    font: inherit;
+    line-height: 1.3;
+    cursor: pointer;
+  }
+  #gui-mcp-status button[hidden] { display: none; }
+  #gui-mcp-status .gui-mcp-status-yes { background: #2ee59d; color: #06281c; }
+  @keyframes gui-mcp-status-pulse {
+    50% { opacity: 0.45; transform: scale(0.72); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #gui-mcp-status .gui-mcp-status-dot { animation: none; }
+  }
+  `.trim()
+
+    let statusStop = null
+    let statusDecide = null
+    let statusObserver = null
+    let pageOperating = false
+
+    const raiseStatus = () => {
+      const status = typeof document === 'undefined' ? null : document.getElementById('gui-mcp-status')
+      if (!status || status.parentElement?.lastElementChild === status) return
+      status.parentElement.appendChild(status)
+    }
+
+    const ensureStatusStyle = () => {
+      let style = document.getElementById('gui-mcp-status-style')
+      if (!style) {
+        style = document.createElement('style')
+        style.id = 'gui-mcp-status-style'
+        ;(document.head || document.documentElement).appendChild(style)
+      }
+      if (!style.textContent.includes('#gui-mcp-status')) style.textContent = statusCss
+    }
+
+    const watchStatusLayer = () => {
+      if (statusObserver || typeof MutationObserver !== 'function') return
+      statusObserver = new MutationObserver(() => raiseStatus())
+      statusObserver.observe(document.documentElement, { childList: true })
+    }
+
+    const setStatus = (text, tone = 'run') => {
+      if (!pageOperating) return
+      if (typeof document === 'undefined' || !document.documentElement) return
+      ensureStatusStyle()
+      let root = document.getElementById('gui-mcp-status')
+      if (!root) {
+        root = document.createElement('div')
+        root.id = 'gui-mcp-status'
+        root.setAttribute('data-gui-mcp-effect', '')
+        root.setAttribute('role', 'status')
+        root.setAttribute('aria-live', 'polite')
+        const dot = document.createElement('span')
+        dot.className = 'gui-mcp-status-dot'
+        const label = document.createElement('span')
+        label.className = 'gui-mcp-status-text'
+        const reject = document.createElement('button')
+        reject.type = 'button'
+        reject.className = 'gui-mcp-status-no'
+        reject.textContent = '拒绝'
+        const allow = document.createElement('button')
+        allow.type = 'button'
+        allow.className = 'gui-mcp-status-yes'
+        allow.textContent = '允许'
+        const stop = document.createElement('button')
+        stop.type = 'button'
+        stop.className = 'gui-mcp-status-stop'
+        stop.textContent = '停止'
+        const press = (event, action) => {
+          event.preventDefault()
+          event.stopPropagation()
+          action?.()
+        }
+        reject.addEventListener('click', (event) => press(event, () => statusDecide?.(false)))
+        allow.addEventListener('click', (event) => press(event, () => statusDecide?.(true)))
+        stop.addEventListener('click', (event) => press(event, () => statusStop?.()))
+        root.append(dot, label, reject, allow, stop)
+      }
+      root.dataset.tone = tone
+      root.querySelector('.gui-mcp-status-text').textContent = String(text || '')
+      root.querySelector('.gui-mcp-status-stop').hidden = !statusStop || (tone !== 'run' && tone !== 'confirm')
+      root.querySelector('.gui-mcp-status-yes').hidden = !statusDecide || tone !== 'confirm'
+      root.querySelector('.gui-mcp-status-no').hidden = !statusDecide || tone !== 'confirm'
+      document.documentElement.appendChild(root)
+      watchStatusLayer()
+    }
+
+    const clearStatus = () => {
+      statusObserver?.disconnect()
+      statusObserver = null
+      if (typeof document === 'undefined') return
+      document.getElementById('gui-mcp-status')?.remove()
+      document.getElementById('gui-mcp-status-style')?.remove()
+    }
+
+    const pageChangeActions = new Set(['click', 'fill', 'select', 'press', 'hover'])
+
+    const pageStatusText = (action, args) => {
+      const names = {
+        snapshot: '正在查看界面',
+        query: '正在查找元素',
+        read: '正在读取界面',
+        click: '正在点击',
+        fill: '正在填写',
+        select: '正在选择',
+        press: '正在按键',
+        scroll: '正在滚动',
+        hover: '正在悬停',
+        wait: '正在等待界面',
+        begin: '正在标记操作范围',
+        end: '正在结束界面操作'
+      }
+      const hint =
+        action === 'press'
+          ? args.key
+          : action === 'wait' && !args.text && !args.selector && (args.ref === undefined || args.ref === null || args.ref === '')
+            ? ''
+            : args.text || args.selector || (args.ref !== undefined && args.ref !== null && args.ref !== '' ? `#${args.ref}` : '')
+      const extra = String(hint || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 36)
+      return extra ? `${names[action] || '正在操作界面'} ${extra}` : names[action] || '正在操作界面'
+    }
+
+    const beginEffect = () => {
+      if (!document.body) throw new Error('页面尚未就绪')
+      ensureChromeStyle()
+      if (document.getElementById('gui-mcp-operating')) return '炫彩边框已经开着'
+      const root = document.createElement('div')
+      root.id = 'gui-mcp-operating'
+      root.setAttribute('data-gui-mcp-effect', '')
+      root.setAttribute('aria-hidden', 'true')
+      for (const edge of ['top', 'right', 'bottom', 'left']) {
+        const bar = document.createElement('div')
+        bar.className = `gui-mcp-edge gui-mcp-edge-${edge}`
+        root.appendChild(bar)
+      }
+      document.documentElement.appendChild(root)
+      const cursor = document.getElementById('gui-mcp-cursor')
+      if (cursor) document.documentElement.appendChild(cursor)
+      raiseStatus()
+      return '已开启炫彩边框，表示正在操作界面'
+    }
+
+    const endEffect = () => {
+      const hadBorder = !!document.getElementById('gui-mcp-operating')
+      const hadCursor = !!document.getElementById('gui-mcp-cursor')
+      clearEffect()
+      if (hadBorder) return '已关闭炫彩边框和鼠标指针'
+      if (hadCursor) return '已关闭鼠标指针'
+      return '炫彩边框已经关闭'
+    }
+
+    return {
+      clearEffect,
+      clearStatus,
+      bindStatus(handlers = {}) {
+        statusStop = handlers.onStop || null
+        statusDecide = handlers.onDecide || null
+      },
+      async run(args = {}) {
+        if (!document.body) throw new Error('页面尚未就绪')
+        const action = String(args.action || 'snapshot').toLowerCase()
+        if (action === 'begin') {
+          pageOperating = true
+          setStatus(pageStatusText(action, args))
+          return beginEffect()
+        }
+        if (action === 'end') {
+          pageOperating = false
+          clearStatus()
+          return endEffect()
+        }
+        if (pageChangeActions.has(action) && !pageOperating) {
+          pageOperating = true
+          beginEffect()
+        }
+        setStatus(pageStatusText(action, args))
+        const ctx = createContext()
+        if (action === 'snapshot') return snapshot(args, ctx)
+        if (action === 'query') return query(args, ctx)
+        if (action === 'read') return read(args, ctx)
+        if (action === 'click') return click(args, ctx)
+        if (action === 'fill') return fill(args, ctx)
+        if (action === 'select') return select(args, ctx)
+        if (action === 'press') return press(args, ctx)
+        if (action === 'scroll') return scrollPage(args, ctx)
+        if (action === 'hover') return hover(args, ctx)
+        if (action === 'wait') return waitFor(args, ctx)
+        throw new Error(`不支持的 Page 操作：${action}。可用 snapshot、query、read、click、fill、select、press、scroll、hover、wait、begin、end`)
+      }
+    }
+  })()
 
   // 在此追加工具。协议方法不必写在这里。
   const tools = {
@@ -394,7 +1672,7 @@ export default (Plugin) => {
           appName: Plugins.APP_TITLE,
           appVersion: Plugins.APP_VERSION,
           plugin: Plugin.name || 'MCP Server',
-          pluginVersion: Plugin.version || 'v1.0.0',
+          pluginVersion: Plugin.version || 'v1.1.0',
           protocol: PROTOCOL,
           endpoint: Utils.endpoint(),
           address: Utils.address(),
@@ -403,6 +1681,7 @@ export default (Plugin) => {
           allowCoreControl: Utils.flagOn('AllowCoreControl'),
           allowSystemProxy: Utils.flagOn('AllowSystemProxy'),
           allowPluginRun: Utils.flagOn('AllowPluginRun'),
+          allowPageControl: Utils.flagOn('AllowPageControl'),
           authConfigured: Boolean(String(Plugin.AuthToken || '').trim())
         })
       }
@@ -1272,6 +2551,45 @@ export default (Plugin) => {
           throw error
         }
       }
+    },
+    /** 查看和操作当前程序 WebView 页面。改界面的 action 需 AllowPageControl。 */
+    page: {
+      description:
+        '查看和操作当前程序的 WebView 页面，不是外部浏览器，也不能操作跨源 iframe。配置、订阅、规则、插件、任务等请优先用专用工具；本工具用于查看当前界面、处理弹窗，以及专用工具覆盖不到的交互。snapshot 返回带编号的可见元素，编号在下一次 snapshot 前有效。snapshot、query、read 只查看；scroll、wait 只查看或滚动；click、fill、select、press、hover 会改变界面，需要开启 AllowPageControl。click、fill、select、press、hover、scroll、wait 的结果已附带操作后 snapshot，不要紧接着再调用 snapshot。改变界面前先调用 begin 显示炫彩边框，同一轮只调用一次；全部完成后调用 end 关掉边框，只查看时不要开关。begin/end 也需要 AllowPageControl。若 GUI Agent 窗口已打开，则不能把它当作操作目标。会离开当前页面的导航会被阻止。页面上的鼠标指针只表示当前操作位置，不要点击或描述它。',
+      annotations: wr,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['snapshot', 'query', 'read', 'click', 'fill', 'select', 'press', 'scroll', 'hover', 'wait', 'begin', 'end'],
+            description:
+              'snapshot 列出带编号的可见元素。query、read 查看。click、fill、select、press、hover、scroll、wait 操作后已附带最新 snapshot。begin 打开炫彩操作边框，end 关闭边框和指针。click/fill/select/press/hover/begin/end 需要 AllowPageControl。',
+            default: 'snapshot'
+          },
+          ref: { type: 'number', description: '最近一次 snapshot 中的元素编号。' },
+          selector: { type: 'string', description: 'CSS 选择器。除非同时给 index，否则必须只匹配一个可见元素。' },
+          text: { type: 'string', description: '按无障碍名称或可见文本匹配。' },
+          index: { type: 'number', description: 'selector 或 text 匹配到多个元素时的从 0 开始的序号。' },
+          value: { type: 'string', description: 'fill 或 select 的值。复选框可用 true/false、on/off 或 1/0。' },
+          key: { type: 'string', description: 'press 的按键，如 Enter、Escape、Tab、Backspace、ArrowDown，或单个字符。' },
+          dx: { type: 'number', description: '水平滚动距离（像素）。' },
+          dy: { type: 'number', description: '垂直滚动距离（像素）。' },
+          to: { type: 'string', enum: ['top', 'bottom'], description: '将目标或页面滚动到顶部或底部。' },
+          scope: { type: 'string', enum: ['viewport', 'all'], description: 'snapshot 范围，默认 viewport。', default: 'viewport' },
+          limit: { type: 'number', description: 'snapshot 最多返回的元素数。默认 250，最大 400。' },
+          timeout: { type: 'number', description: 'wait 超时毫秒数。默认 1000，最大 10000。' }
+        },
+        required: ['action'],
+        additionalProperties: false
+      },
+      async run(args = {}) {
+        const action = String(args.action || 'snapshot').toLowerCase()
+        if (['click', 'fill', 'select', 'press', 'hover', 'begin', 'end'].includes(action)) {
+          Utils.assertFlag('AllowPageControl', 'AllowPageControl')
+        }
+        return Utils.okText(await PageControl.run(args))
+      }
     }
   }
 
@@ -1295,9 +2613,9 @@ export default (Plugin) => {
         body: Utils.ok(message.id, {
           protocolVersion: PROTOCOL,
           capabilities: { tools: {} },
-          serverInfo: { name: Plugin.name || 'mcp-server', version: Plugin.version || 'v1.0.0' },
+          serverInfo: { name: Plugin.name || 'mcp-server', version: Plugin.version || 'v1.1.0' },
           instructions:
-            'GUI.for.Cores MCP. Read-only tools are safe by default; writes/core/proxy/plugin-run require explicit plugin flags. Secrets are redacted.'
+            'GUI.for.Cores MCP. Read-only tools are safe by default; writes/core/proxy/plugin-run/page-control require explicit plugin flags. Secrets are redacted.'
         })
       }
     }
@@ -1396,6 +2714,7 @@ export default (Plugin) => {
    * @returns {Promise<2>}
    */
   const Stop = async () => {
+    PageControl.clearEffect()
     runtimeToken = ''
     if (Plugins.ignoredError) await Plugins.ignoredError(Plugins.StopServer, Plugin.id)
     else await Plugins.StopServer(Plugin.id).catch(() => {})

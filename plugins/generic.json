@@ -4324,15 +4324,15 @@
   {
     "id": "plugin-mcp-server",
     "name": "MCP Server",
-    "version": "v1.0.0",
+    "version": "v1.1.0",
     "group": "Development",
-    "description": "通过 MCP 协议连接 AI 客户端，提供配置、订阅、规则集、插件、计划任务及核心管理能力，支持令牌鉴权与操作权限控制。",
+    "description": "通过 MCP 协议连接 AI 客户端，提供配置、订阅、规则集、插件、计划任务、核心管理及当前界面操作能力，支持令牌鉴权与操作权限控制。",
     "author": "",
     "tags": ["功能扩展"],
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-mcp-server.js",
     "path": "data/plugins/plugin-mcp-server.js",
-    "hash": "a9f25ec221113053937b868b4f47fed5fefe2c085ccc5f88be43d6bb45bac0ec",
+    "hash": "dc516fa46e49e80aba039a5854c128bd0cdf35b6ddc7fb1a70a1c6f9087495bd",
     "triggers": ["on::manual", "on::ready", "on::shutdown"],
     "hasUI": false,
     "menus": {
@@ -4408,6 +4408,15 @@
         "title": "AllowPluginRun",
         "description": "允许调用已安装插件的声明方法（默认 onRun）。不能执行任意脚本。默认关闭。",
         "key": "AllowPluginRun",
+        "component": "Switch",
+        "value": false,
+        "options": []
+      },
+      {
+        "id": "ID_mcp_allowpagecontrol",
+        "title": "AllowPageControl",
+        "description": "允许点击、填写、选择、按键、悬停当前程序页面，以及开关操作边框。查看、查询、读取、滚动和等待不需要此开关。默认关闭。",
+        "key": "AllowPageControl",
         "component": "Switch",
         "value": false,
         "options": []
