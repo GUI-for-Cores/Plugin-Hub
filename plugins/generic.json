@@ -2553,18 +2553,23 @@
   {
     "id": "plugin-uwp-loopback-exempt",
     "name": "解除UWP应用本地回环限制",
-    "version": "v1.0.0",
+    "version": "v1.1.0",
     "group": "Tools",
-    "description": "解除Window的UWP应用本地回环限制，解除后UWP应用将支持系统代理。",
+    "description": "解除Windows的UWP应用本地回环限制，解除后UWP应用将支持系统代理 / 本地代理。",
     "author": "",
     "tags": ["实用工具", "功能扩展", "提升体验"],
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-uwp-loopback-exempt.js",
     "path": "data/plugins/plugin-uwp-loopback-exempt.js",
-    "hash": "e2d225e55f7c4618eb7ea9b4569c29d437814e1517eb6fad29e23236eb14bdd0",
+    "hash": "fda3eee41bd197c51072af8733426db2bf04e1045be73a4126a4fd23659b9bee",
     "triggers": ["on::manual"],
     "hasUI": false,
-    "menus": {},
+    "menus": {
+      "重新应用已保存的名单": "Reapply",
+      "常用应用": "Common",
+      "搜索": "Search",
+      "解除微软商店限制": "ExemptStore"
+    },
     "context": {
       "profiles": {},
       "subscriptions": {},
