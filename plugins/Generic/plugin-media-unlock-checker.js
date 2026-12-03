@@ -1,6 +1,6 @@
 /**
  * 本插件参考代码：https://github.com/clash-verge-rev/clash-verge-rev/tree/dev/crates/clash-verge-media-unlock
- * 上游同步基准：https://github.com/clash-verge-rev/clash-verge-rev/commit/488f022c052705d9b83e8967a7c1ac0a91365d17
+ * 上游同步基准：https://github.com/clash-verge-rev/clash-verge-rev/commit/3f7af9ab022d04ebc45d96b56b58cd67e90fe90d
  */
 
 /* 触发器 手动触发 */
@@ -375,11 +375,7 @@ const Checker = {
     // aymh（Are You a Human）网关对普通 HTTP 请求返回的 Meta 错误页特征
     AymhErrorMarkers: ['Sorry, something went wrong', 'static.facebook.com/images/logos'],
     async check() {
-      // muse.ai 由 Vercel 托管，出口地区改用通用的 Cloudflare trace 获取
-      const regionPromise = Plugins.HttpGet('https://www.cloudflare.com/cdn-cgi/trace')
-        .then(({ body }) => extractTraceRegion(body))
-        .catch(() => null)
-
+      // muse.ai 由 Vercel 托管，没有自己的地区接口；查 cloudflare.com/cdn-cgi/trace 在 Rule 模式下会误报该域名所在策略组的地区，因此不填 region
       let status = 'Failed'
       try {
         // 手动跟随重定向，以便判断是否落到 auth.muse.ai 反机器人网关
@@ -404,7 +400,7 @@ const Checker = {
         status = 'Failed (Network Connection)'
       }
 
-      return new CheckResult(this.name, status, await regionPromise)
+      return new CheckResult(this.name, status)
     }
   },
   youtube_premium: {

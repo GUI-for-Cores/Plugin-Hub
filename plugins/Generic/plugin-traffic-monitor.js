@@ -25,11 +25,11 @@ const onInstall = async () => {
 
   let url
   if (arch === 'amd64') {
-    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.85.1/TrafficMonitor_V1.85.1_x64_Lite.zip'
+    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x64_Lite.zip'
   } else if (arch === '386') {
-    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.85.1/TrafficMonitor_V1.85.1_x86_Lite.zip'
+    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x86_Lite.zip'
   } else {
-    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.85.1/TrafficMonitor_V1.85.1_arm64ec_Lite.zip'
+    url = 'https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_arm64ec_Lite.zip'
   }
 
   const { update, destroy } = Plugins.message.info('正在下载...', 99999)

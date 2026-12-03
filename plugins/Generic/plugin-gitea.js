@@ -6,7 +6,7 @@
 
 // 统一路径钩子
 function useGiteaPaths() {
-  const GITEA_VERSION = '1.24.0'
+  const GITEA_VERSION = '1.27.3'
   const GITEA_PATH = 'data/third/gitea'
   const PID_FILE = `${GITEA_PATH}/gitea.pid`
   const CONFIG_FILE = `${GITEA_PATH}/custom/conf/app.ini`

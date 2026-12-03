@@ -1285,7 +1285,7 @@
   {
     "id": "plugin-traffic-monitor",
     "name": "TrafficMonitor",
-    "version": "v1.0.1",
+    "version": "v1.1.0",
     "group": "Tools",
     "description": "这是一个用于显示当前网速、CPU及内存利用率的桌面悬浮窗软件，并支持任务栏显示，支持更换皮肤。",
     "author": "",
@@ -1293,7 +1293,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-traffic-monitor.js",
     "path": "data/plugins/plugin-traffic-monitor.js",
-    "hash": "f23648d5b18e0b2af14e145e681c1ab4db128e0a902bb8092ad38f274819ae1b",
+    "hash": "e594abc1477de7be0165ca81fa12c7d1dd2c3dc7f9607a79fece3e32eaf6f2e3",
     "triggers": ["on::manual", "on::startup", "on::shutdown"],
     "hasUI": false,
     "menus": {
@@ -1446,7 +1446,7 @@
   {
     "id": "plugin-gitea",
     "name": "Gitea",
-    "version": "v1.0.1",
+    "version": "v1.1.0",
     "group": "Tools",
     "description": "🌱 轻量级自托管 Git 服务，支持一键安装与管理。Supported by: Fromsko",
     "author": "https://github.com/Fromsko",
@@ -1454,7 +1454,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-gitea.js",
     "path": "data/plugins/plugin-gitea.js",
-    "hash": "f7dc53447347bd81906077982264d0e2decf1f98717d9231290d88dd74688053",
+    "hash": "3fbe70ea66e9ef7648b3fd43bc1efed1c485e8f1a7cf2bce3c1711e1999c638b",
     "triggers": ["on::manual", "on::startup", "on::shutdown"],
     "menus": {
       "运行服务": "Start",
@@ -1654,7 +1654,7 @@
   {
     "id": "plugin-frp-client",
     "name": "frp 内网穿透",
-    "version": "v1.1.1",
+    "version": "v1.2.0",
     "group": "Tools",
     "description": "FRP内网穿透客户端程序。（A fast reverse proxy to help you expose a local server behind a NAT or firewall to the internet.）",
     "author": "",
@@ -1662,7 +1662,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-frp-client.js",
     "path": "data/plugins/plugin-frp-client.js",
-    "hash": "0d5adccd02254bfe948fbda25c9bc56d32bcd4b30b7b42a8942071d9b7323aaa",
+    "hash": "81e6fc9649f1dc55a0d2256d5dc51bce724be5b44070ecfbe16e57e9a5316d53",
     "triggers": ["on::manual", "on::startup", "on::shutdown"],
     "hasUI": false,
     "menus": {
@@ -2311,7 +2311,7 @@
   {
     "id": "plugin-unblockneteasemusic",
     "name": "解锁网易云音乐",
-    "version": "v8.1.1",
+    "version": "v8.2.0",
     "group": "Fun",
     "description": "解锁网易云音乐插件，需要安装CA证书。请在音乐客户端内开启：使用IE代理设置。（Revive unavailable songs for Netease Cloud Music (Refactored & Enhanced version)）",
     "author": "",
@@ -2319,7 +2319,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-unblockneteasemusic.js",
     "path": "data/plugins/plugin-unblockneteasemusic.js",
-    "hash": "5e482ab5f8acbdbb941786df7b492d44c0dd8dbce47e57f4c947950c8fca407a",
+    "hash": "ca7e468ce8ddea3921e6847f632d427887c3338988eed28584f484789dd24a8c",
     "triggers": ["on::manual", "on::before::core::start", "on::core::stopped", "on::core::started"],
     "hasUI": true,
     "menus": {
@@ -2866,7 +2866,7 @@
   },
   {
     "id": "plugin-media-unlock-checker",
-    "version": "v2.3.0",
+    "version": "v2.3.1",
     "name": "流媒体解锁检测",
     "group": "Tools",
     "description": "检测当前网络环境下的流媒体解锁情况。",
@@ -2875,7 +2875,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-media-unlock-checker.js",
     "path": "data/plugins/plugin-media-unlock-checker.js",
-    "hash": "ce4a38dc652938a7a67c9ee6ee156bc5464ff0f9de6a1f91a0fceaa5980595ed",
+    "hash": "2f0cc7f1ae80813651e133a28a31413c44338e36aa913fa73f8fd778a4ada6ef",
     "triggers": ["on::manual"],
     "hasUI": true,
     "menus": {},
