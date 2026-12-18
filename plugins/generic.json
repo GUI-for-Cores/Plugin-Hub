@@ -1704,7 +1704,7 @@
   {
     "id": "plugin-sub-store-v3",
     "name": "Sub-Store 纯净版",
-    "version": "v1.5.2",
+    "version": "v1.6.0",
     "group": "Tools",
     "description": "高级订阅管理工具。无Node.js、无MITM，优雅。（Advanced Subscription Manager for QX, Loon, Surge, Stash and Shadowrocket!）",
     "author": "",
@@ -1712,7 +1712,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
-    "hash": "b4a66f654a7c980235cf644fc5990c77d285b4ed17b2c950f795a1605ea9efef",
+    "hash": "7fdd86b62b218e78b4a3f8bafe10dae07dcdeb3e32c29a2abf5f0242632ef459",
     "triggers": ["on::manual", "on::ready"],
     "hasUI": false,
     "menus": {
@@ -1731,8 +1731,8 @@
     "configuration": [
       {
         "id": "ID_ziwhcqmo",
-        "title": "服务监听地址",
-        "description": "",
+        "title": "后端监听地址",
+        "description": "控制后端在哪个地址和端口接收请求。默认 127.0.0.1:3002，仅本机可访问；改成局域网监听也会开放管理接口，不只是订阅下载。",
         "key": "Address",
         "component": "Input",
         "value": "127.0.0.1:3002",
