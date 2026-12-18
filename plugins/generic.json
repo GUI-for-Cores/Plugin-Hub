@@ -1712,7 +1712,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-sub-store-v3.js",
     "path": "data/plugins/plugin-sub-store-v3.js",
-    "hash": "7fdd86b62b218e78b4a3f8bafe10dae07dcdeb3e32c29a2abf5f0242632ef459",
+    "hash": "0c85fc2a42ea6de406445b6bdb1d683a5d75c5a015e7c888c9fd735ccd39f468",
     "triggers": ["on::manual", "on::ready"],
     "hasUI": false,
     "menus": {

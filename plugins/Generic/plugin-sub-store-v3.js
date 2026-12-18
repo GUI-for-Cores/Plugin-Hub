@@ -247,6 +247,7 @@ export default (Plugin) => {
       const candidate = await Plugins.ReadFile(next)
       if (!candidate.trim()) throw new Error('后端文件为空')
       createBackendRunner(candidate)
+      await Plugins.MakeDir(PATH)
 
       if (wasRunning) {
         await Plugins.WriteFile(backup, await Plugins.ReadFile(BACKEND_FILE))
