@@ -5,15 +5,20 @@
 const PATH = 'data/third/sub-store-v3'
 const USER_PROFILE = PATH + '/user.json'
 const BACKEND_FILE = PATH + '/sub-store.min.js'
+const FRONTEND_PATH = PATH + '/frontend'
 
 /** @type {EsmPlugin} */
 export default (Plugin) => {
   const ui_id = Plugin.id + '_UI'
-  const src = `https://sub-store.vercel.app/subs?api=http://${Plugin.Address}`
+  // 监听 0.0.0.0 / [::] / 省略主机时，面板改用本机回环地址打开
+  const localAddress = Plugin.Address.replace(/^(?:0\.0\.0\.0)?(?=:)/, '127.0.0.1').replace(/^\[::\](?=:)/, '[::1]')
+  const src = `http://${localAddress}/subs?api=http://${localAddress}`
   const appStore = Plugins.useAppStore()
   const subscribesStore = Plugins.useSubscribesStore()
 
-  const openSubStoreUI = () => {
+  const openSubStoreUI = async () => {
+    // 旧用户升级插件后首次打开面板时，自动补装本地前端
+    if (!(await Plugins.FileExists(FRONTEND_PATH + '/index.html'))) await onInstall()
     const modal = Plugins.modal(
       {
         title: 'Sub-Store',
@@ -98,6 +103,15 @@ export default (Plugin) => {
    */
   const onInstall = async () => {
     await Plugins.Download('https://github.com/sub-store-org/Sub-Store/releases/latest/download/sub-store.min.js', BACKEND_FILE)
+    const tmpZip = 'data/.cache/sub-store-v3-frontend.zip'
+    const tmpDir = 'data/.cache/sub-store-v3-frontend'
+    await Plugins.Download('https://github.com/sub-store-org/Sub-Store-Front-End/releases/latest/download/dist.zip', tmpZip)
+    await Plugins.RemoveFile(tmpDir)
+    await Plugins.UnzipZIPFile(tmpZip, tmpDir)
+    await Plugins.RemoveFile(FRONTEND_PATH)
+    await Plugins.MoveFile(tmpDir + '/dist', FRONTEND_PATH)
+    await Plugins.RemoveFile(tmpDir)
+    await Plugins.RemoveFile(tmpZip)
     return 0
   }
 
@@ -120,7 +134,7 @@ export default (Plugin) => {
     if (!(await isSubStoreRunning())) {
       await startSubStoreService()
     }
-    openSubStoreUI()
+    await openSubStoreUI()
     return 1
   }
 
@@ -185,6 +199,7 @@ export default (Plugin) => {
     const SUBSTORE_SOURCE_CODE = (await Plugins.ReadFile(BACKEND_FILE)).replace(SUBSTORE_BANNER_REGEXP, '')
     const runSubStore = new AsyncFunction(
       '$request',
+      '$argument',
       /* javascript */ `
         /* Code snippet injected by GUI.for.Cores . start */
         var $Plugins = Plugins;
@@ -237,14 +252,18 @@ export default (Plugin) => {
           ''
         )
       }
-      if (/^\/api|^\/download/.test(req.url)) {
+      if (/^\/(?:api|download)(?:[/?]|$)/.test(req.url)) {
         try {
           const reqBody = Plugins.base64Decode(req.body)
-          const response = await runSubStore({
-            ...req,
-            url: `http://127.0.0.1${req.url}`,
-            body: reqBody
-          })
+          // 本地前端与后端同源，放行所有来源，局域网访问也可正常调用接口
+          const response = await runSubStore(
+            {
+              ...req,
+              url: `http://127.0.0.1${req.url}`,
+              body: reqBody
+            },
+            { cors: '*' }
+          )
           // 订阅联动处理开始
           setTimeout(async () => {
             if (!req.url.startsWith('/api/sub')) return
@@ -294,6 +313,37 @@ export default (Plugin) => {
           return res.end(response.status, response.headers, response.body)
         } catch (error) {
           return res.end(500, { 'Content-Type': 'text/plain; charset=utf-8' }, error.message || String(error))
+        }
+      }
+      // 本地前端静态资源
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        const urlPath = req.url.split('?')[0]
+        if (!/\.\.|%|\\/.test(urlPath)) {
+          let file = urlPath.slice(1)
+          if (!file.split('/').pop().includes('.')) file = 'index.html'
+          const mimeTypes = {
+            html: 'text/html; charset=utf-8',
+            js: 'application/javascript; charset=utf-8',
+            css: 'text/css; charset=utf-8',
+            json: 'application/json; charset=utf-8',
+            webmanifest: 'application/manifest+json',
+            svg: 'image/svg+xml',
+            png: 'image/png',
+            ico: 'image/x-icon',
+            woff: 'font/woff',
+            woff2: 'font/woff2',
+            ttf: 'font/ttf'
+          }
+          const headers = { 'Content-Type': mimeTypes[file.split('.').pop()] || 'application/octet-stream' }
+          if (file === 'registerSW.js') return res.end(200, headers, '')
+          let body = await Plugins.ignoredError(Plugins.ReadFile, FRONTEND_PATH + '/' + file, { Mode: 'Binary' })
+          const acceptEncoding = Object.entries(req.headers || {}).find(([key]) => key.toLowerCase() === 'accept-encoding')?.[1] || ''
+          if (body === undefined && /\bgzip\b/.test(acceptEncoding)) {
+            body = await Plugins.ignoredError(Plugins.ReadFile, FRONTEND_PATH + '/' + file + '.gz', { Mode: 'Binary' })
+            if (body !== undefined) headers['Content-Encoding'] = 'gzip'
+          }
+          if (body !== undefined) return res.end(200, headers, req.method === 'HEAD' ? '' : body, { mode: 'Binary' })
+          return res.end(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found')
         }
       }
       res.end(200, { 'Content-Type': 'text/html; charset=utf-8' }, 'The Sub-Store Backend is running... Have a nice day :)')
