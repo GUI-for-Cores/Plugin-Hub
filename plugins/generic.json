@@ -4430,5 +4430,37 @@
     "disabled": false,
     "install": false,
     "installed": false
+  },
+  {
+    "id": "plugin-llm-leaderboard",
+    "name": "模型排行榜",
+    "version": "v1.0.0",
+    "group": "Tools",
+    "description": "查看 LMArena 与 LiveBench 的大模型排行榜，支持切换榜单与分类、搜索模型和机构。",
+    "author": "",
+    "tags": [
+      "实用工具"
+    ],
+    "type": "Http",
+    "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Generic/plugin-llm-leaderboard.js",
+    "path": "data/plugins/plugin-llm-leaderboard.js",
+    "hash": "3c80fd9169790d340d31018e850dd804648174a26434c3bcf4e4a3e74009b4ae",
+    "triggers": [
+      "on::manual"
+    ],
+    "hasUI": true,
+    "menus": {},
+    "context": {
+      "profiles": {},
+      "subscriptions": {},
+      "rulesets": {},
+      "plugins": {},
+      "scheduledtasks": {}
+    },
+    "status": 0,
+    "configuration": [],
+    "disabled": false,
+    "install": false,
+    "installed": false
   }
 ]
