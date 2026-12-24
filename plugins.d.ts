@@ -94,11 +94,12 @@ type RequestOptions = {
   Sha256?: string
   Stream?: string
   Method?: RequestMethod
+  Mode?: 'Binary' | 'Text'
 }
 type RequestHeaders = {
   'Content-Type'?: 'application/json' | 'application/x-www-form-urlencoded' | 'text/plain' | string
 } & Record<string, string>
-type HttpResponse<T = any> = { status: number; headers: Record<string, string | string[]>; body: T }
+type HttpResponse<T = any> = { status: number; headers: Record<string, string | string[]>; body: T; url: string }
 type ExecOptions = {
   PidFile?: string
   LogFile?: string
@@ -130,6 +131,18 @@ type ServerRequest = {
 }
 type ServerResponse = {
   end: (status: number, headers: Record<string, string>, body: string, options?: { mode?: 'Binary' | 'Text'; Mode?: 'Binary' | 'Text' }) => void
+  file: (path: string, headers?: Record<string, string>) => void
+  proxy: (
+    url: string,
+    headers?: Record<string, string>,
+    options?: {
+      Proxy?: string
+      Insecure?: boolean
+      Redirect?: boolean
+      Timeout?: number
+      responseHeaders?: Record<string, string>
+    }
+  ) => Promise<void>
 }
 type QueryMMDBType = 'ASN' | 'AnonymousIP' | 'City' | 'ConnectionType' | 'Country' | 'Domain' | 'Enterprise'
 type ProxyEndpoint = { host: string; port: number; username: string; password: string }
