@@ -45,5 +45,63 @@
     "disabled": false,
     "install": false,
     "installed": false
+  },
+  {
+    "id": "plugin-hghub-huangguo",
+    "name": "黄果短剧",
+    "version": "v1.0.0",
+    "group": "NSFW",
+    "description": "基于 HGhub HPP 1.0 宿主适配层的黄果短剧插件，支持主站/镜像线路切换、首页/分类/搜索、封面解密、内置 HLS 播放与外部播放器调用。",
+    "author": "",
+    "tags": ["功能扩展", "视频"],
+    "type": "Http",
+    "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Extra/plugin-hghub-huangguo.js",
+    "path": "data/plugins/plugin-hghub-huangguo.js",
+    "hash": "7cc329ae3a7a0eb653e66ad3263be89d997214556ad40ee287abfba6de8973ac",
+    "triggers": ["on::manual"],
+    "hasUI": true,
+    "menus": {
+      "更新依赖": "Update"
+    },
+    "context": {
+      "profiles": {},
+      "subscriptions": {},
+      "rulesets": {},
+      "plugins": {},
+      "scheduledtasks": {}
+    },
+    "status": 0,
+    "configuration": [
+      {
+        "id": "ID_hghub_huangguo_port",
+        "title": "本地媒体代理端口",
+        "description": "仅监听 127.0.0.1，用于封面 AES-128-CBC 解密与 HLS 播放代理。",
+        "key": "ServerPort",
+        "component": "Input",
+        "value": "18765",
+        "options": []
+      },
+      {
+        "id": "ID_hghub_huangguo_codec",
+        "title": "播放编码偏好",
+        "description": "优先选择的视频编码，实际可用性取决于上游与当前设备解码能力。",
+        "key": "PreferredCodec",
+        "component": "Select",
+        "value": "auto",
+        "options": ["auto", "h264", "hevc"]
+      },
+      {
+        "id": "ID_hghub_huangguo_player",
+        "title": "外部播放器",
+        "description": "外部播放器命令或可执行文件路径（如 mpv、vlc）。留空时通过系统默认方式打开播放地址。",
+        "key": "ExternalPlayer",
+        "component": "Input",
+        "value": "",
+        "options": []
+      }
+    ],
+    "disabled": false,
+    "install": false,
+    "installed": false
   }
 ]
