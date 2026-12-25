@@ -6,7 +6,6 @@
 const PATH = 'data/third/hghub-huangguo'
 const STORAGE_FILE = `${PATH}/storage.json`
 const HLS_JS_FILE = `${PATH}/hls.min.js`
-const TMP_DIR = `${PATH}/tmp`
 const COVERS_DIR = 'data/.cache/hghub-huangguo'
 const HLS_JS_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js'
 const SOURCE_FILE = `${PATH}/huanguo-source.js`
@@ -14,10 +13,8 @@ const SOURCE_URL = 'https://raw.githubusercontent.com/brady2037/hghub-plugin/mai
 const DEFAULT_PORT = 18765
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 const SELECTED_ENDPOINT_KEY = '__selected_endpoint__'
-const MAX_REDIRECTS = 5
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024
 const TOKEN_LIMIT = 600
-const COVER_CACHE_LIMIT = 80
 
 /* ------------------------------------------------------------------ */
 /* HGhub Host API Shim                                                 */
@@ -248,55 +245,33 @@ const fetchOnce = async (req) => {
   const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000))
   const maxBytes = Math.max(1, Math.min(8 * 1024 * 1024, Number(req.maxBytes) || DEFAULT_MAX_BYTES))
 
-  let currentUrl = appendQuery(req.url, req.query)
-  const initialOrigin = new URL(currentUrl).origin
-  let currentHeaders = { ...headers }
-  let resp = null
+  const requestUrl = appendQuery(req.url, req.query)
+  const cancelId = Plugins.sampleID()
+  const onAbort = () => void Plugins.HttpCancel(cancelId)
+  req.signal?.addEventListener('abort', onAbort, { once: true })
 
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (req.signal?.aborted) throw new PluginError('CANCELLED', '请求已取消')
-
-    if (new URL(currentUrl).origin !== initialOrigin) {
-      for (const k of Object.keys(currentHeaders)) {
-        const lower = k.toLowerCase()
-        if (lower === 'cookie' || lower === 'authorization') delete currentHeaders[k]
+  let resp
+  try {
+    resp = await Plugins.Requests({
+      method,
+      url: requestUrl,
+      headers,
+      body,
+      autoTransformBody: false,
+      options: {
+        Redirect: follow,
+        Timeout: timeoutSec,
+        CancelId: cancelId
       }
-    }
-
-    const cancelId = Plugins.sampleID()
-    const onAbort = () => void Plugins.HttpCancel(cancelId)
-    req.signal?.addEventListener('abort', onAbort, { once: true })
-
-    try {
-      resp = await Plugins.Requests({
-        method,
-        url: currentUrl,
-        headers: currentHeaders,
-        body,
-        autoTransformBody: false,
-        options: {
-          Redirect: false,
-          Timeout: timeoutSec,
-          CancelId: cancelId
-        }
-      })
-    } catch (err) {
-      if (req.signal?.aborted) throw new PluginError('CANCELLED', '请求已取消')
-      const msg = String(err?.message || err || '网络请求失败')
-      if (/timeout|deadline exceeded/i.test(msg)) throw new PluginError('TIMEOUT', msg)
-      if (/cancel/i.test(msg)) throw new PluginError('CANCELLED', msg)
-      throw new PluginError('NETWORK', msg)
-    } finally {
-      req.signal?.removeEventListener('abort', onAbort)
-    }
-
-    const { headers: respHeaders } = normalizeHeaders(resp.headers)
-    if (follow && resp.status >= 300 && resp.status < 400 && respHeaders.location) {
-      if (hop === MAX_REDIRECTS) throw new PluginError('NETWORK', '重定向次数过多')
-      currentUrl = new URL(respHeaders.location, currentUrl).href
-      continue
-    }
-    break
+    })
+  } catch (err) {
+    if (req.signal?.aborted) throw new PluginError('CANCELLED', '请求已取消')
+    const msg = String(err?.message || err || '网络请求失败')
+    if (/timeout|deadline exceeded/i.test(msg)) throw new PluginError('TIMEOUT', msg)
+    if (/cancel/i.test(msg)) throw new PluginError('CANCELLED', msg)
+    throw new PluginError('NETWORK', msg)
+  } finally {
+    req.signal?.removeEventListener('abort', onAbort)
   }
 
   const rawBody = typeof resp.body === 'string' ? resp.body : JSON.stringify(resp.body ?? '')
@@ -317,7 +292,7 @@ const fetchOnce = async (req) => {
   return {
     status: resp.status,
     ok: resp.status >= 200 && resp.status < 300,
-    url: currentUrl,
+    url: resp.url || requestUrl,
     headers: respHeaders,
     setCookies,
     data,
@@ -404,13 +379,6 @@ const createCallContext = (timeoutMs = 15000) => {
 /* Local Media Proxy (Cover AES-128-CBC Decrypt + HLS Proxy + Player)  */
 /* ------------------------------------------------------------------ */
 
-const detectImageMime = (bytes) => {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
-  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return 'image/webp'
-  return 'image/jpeg'
-}
-
 const detectAssetMime = (url) => {
   const pathname = new URL(url).pathname.toLowerCase()
   if (pathname.endsWith('.ts')) return 'video/mp2t'
@@ -432,21 +400,22 @@ const decryptAesCbc = async (cipherBytes, transform) => {
   return new Uint8Array(plain)
 }
 
-const downloadBinaryBase64 = async (url, headers) => {
-  await Plugins.MakeDir(TMP_DIR).catch(() => {})
-  const tmpPath = `${TMP_DIR}/${Plugins.sampleID()}.bin`
-  try {
-    await Plugins.Download(url, tmpPath, headers)
-    return await Plugins.ReadFile(tmpPath, { Mode: 'Binary' })
-  } finally {
-    await Plugins.RemoveFile(tmpPath).catch(() => {})
+const fetchBinaryBase64 = async (url, headers) => {
+  const resp = await Plugins.Requests({
+    method: 'GET',
+    url,
+    headers,
+    options: { Mode: 'Binary', Timeout: 15 }
+  })
+  if (resp.status < 200 || resp.status >= 300) {
+    throw new Error(`HTTP ${resp.status}`)
   }
+  return String(resp.body || '')
 }
 
 const createMediaProxy = (serverId, getPort, getHeaders) => {
   const tokens = new Map()
   const urlToToken = new Map()
-  const coverCache = new Map()
   let runningPort = null
 
   const register = (kind, url, transform = null) => {
@@ -567,12 +536,10 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
     const pathname = u.pathname
 
     if (pathname === '/hls.min.js') {
-      try {
-        const js = await Plugins.ReadFile(HLS_JS_FILE)
-        return res.end(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' }, js)
-      } catch {
-        return res.end(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'hls.min.js not found')
-      }
+      return res.file(HLS_JS_FILE, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Cache-Control': 'public, max-age=86400'
+      })
     }
 
     if (pathname === '/player') {
@@ -589,34 +556,18 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
       if (!entry || entry.kind !== 'cover') {
         return res.end(403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Forbidden')
       }
-      const cached = coverCache.get(entry.url)
-      if (cached) {
-        return res.end(200, { 'Content-Type': cached.mime, 'Cache-Control': 'public, max-age=86400' }, cached.base64, { Mode: 'Binary' })
-      }
       const coverPath = `${COVERS_DIR}/${await hashUrl(entry.url)}`
-      if (await Plugins.FileExists(coverPath)) {
-        const diskB64 = await Plugins.ReadFile(coverPath, { Mode: 'Binary' })
-        const mime = detectImageMime(base64ToBytes(diskB64))
-        coverCache.set(entry.url, { mime, base64: diskB64 })
-        if (coverCache.size > COVER_CACHE_LIMIT) {
-          coverCache.delete(coverCache.keys().next().value)
+      if (!(await Plugins.FileExists(coverPath))) {
+        const b64 = await fetchBinaryBase64(entry.url, getHeaders())
+        let outB64 = b64
+        if (entry.transform?.type === 'aes-cbc') {
+          const plain = await decryptAesCbc(base64ToBytes(b64), entry.transform)
+          outB64 = bytesToBase64(plain)
         }
-        return res.end(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=86400' }, diskB64, { Mode: 'Binary' })
+        await Plugins.MakeDir(COVERS_DIR).catch(() => {})
+        await Plugins.WriteFile(coverPath, outB64, { Mode: 'Binary' })
       }
-      const b64 = await downloadBinaryBase64(entry.url, getHeaders())
-      let bytes = base64ToBytes(b64)
-      if (entry.transform?.type === 'aes-cbc') {
-        bytes = await decryptAesCbc(bytes, entry.transform)
-      }
-      const mime = detectImageMime(bytes)
-      const outB64 = bytesToBase64(bytes)
-      await Plugins.MakeDir(COVERS_DIR).catch(() => {})
-      await Plugins.WriteFile(coverPath, outB64, { Mode: 'Binary' }).catch(() => {})
-      coverCache.set(entry.url, { mime, base64: outB64 })
-      if (coverCache.size > COVER_CACHE_LIMIT) {
-        coverCache.delete(coverCache.keys().next().value)
-      }
-      return res.end(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=86400' }, outB64, { Mode: 'Binary' })
+      return res.file(coverPath, { 'Cache-Control': 'public, max-age=86400' })
     }
 
     const hlsMatch = /^\/hls\/([^/]+)\/index\.m3u8$/.exec(pathname)
@@ -635,7 +586,7 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
       if (resp.status < 200 || resp.status >= 300) {
         return res.end(resp.status, { 'Content-Type': 'text/plain; charset=utf-8' }, `Upstream HTTP ${resp.status}`)
       }
-      const rewritten = rewritePlaylist(String(resp.body || ''), entry.url)
+      const rewritten = rewritePlaylist(String(resp.body || ''), resp.url || entry.url)
       return res.end(200, { 'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8', 'Access-Control-Allow-Origin': '*' }, rewritten)
     }
 
@@ -645,8 +596,12 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
       if (!entry || entry.kind !== 'asset') {
         return res.end(403, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Forbidden')
       }
-      const b64 = await downloadBinaryBase64(entry.url, getHeaders())
-      return res.end(200, { 'Content-Type': detectAssetMime(entry.url), 'Access-Control-Allow-Origin': '*' }, b64, { Mode: 'Binary' })
+      return await res.proxy(entry.url, getHeaders(), {
+        responseHeaders: {
+          'Content-Type': detectAssetMime(entry.url),
+          'Access-Control-Allow-Origin': '*'
+        }
+      })
     }
 
     return res.end(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Not Found')
@@ -1287,7 +1242,14 @@ export default (Plugin) => {
     modalApi.open()
   }
 
+  const checkClientVersion = () => {
+    if (typeof Plugins.Chmod !== 'function') {
+      throw '当前客户端版本过低，请升级客户端到最新版本（>= v1.30.0）后使用'
+    }
+  }
+
   const onInstall = async () => {
+    checkClientVersion()
     await Plugins.MakeDir(PATH).catch(() => {})
     await Plugins.Download(SOURCE_URL, SOURCE_FILE)
     await Plugins.Download(HLS_JS_URL, HLS_JS_FILE)
@@ -1296,6 +1258,7 @@ export default (Plugin) => {
   }
 
   const Update = async () => {
+    checkClientVersion()
     await Plugins.MakeDir(PATH).catch(() => {})
     await Plugins.Download(SOURCE_URL, SOURCE_FILE)
     await Plugins.Download(HLS_JS_URL, HLS_JS_FILE)
@@ -1314,6 +1277,7 @@ export default (Plugin) => {
   }
 
   const onRun = async () => {
+    checkClientVersion()
     await openViewer()
     return 0
   }
