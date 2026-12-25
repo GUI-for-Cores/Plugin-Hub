@@ -57,7 +57,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Extra/plugin-hghub-huangguo.js",
     "path": "data/plugins/plugin-hghub-huangguo.js",
-    "hash": "7cc329ae3a7a0eb653e66ad3263be89d997214556ad40ee287abfba6de8973ac",
+    "hash": "d81bfaec9eeb66b6670ededf45e40b67b3a4a0c97e8a1a124f1fa8c33765efac",
     "triggers": ["on::manual"],
     "hasUI": true,
     "menus": {
