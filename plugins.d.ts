@@ -128,6 +128,7 @@ type ServerRequest = {
   method: string
   headers: Record<string, string>
   body: string
+  readonly text: string
 }
 type ServerResponse = {
   end: (status: number, headers: Record<string, string>, body: string, options?: { mode?: 'Binary' | 'Text'; Mode?: 'Binary' | 'Text' }) => void
@@ -146,6 +147,8 @@ type ServerResponse = {
 }
 type QueryMMDBType = 'ASN' | 'AnonymousIP' | 'City' | 'ConnectionType' | 'Country' | 'Domain' | 'Enterprise'
 type ProxyEndpoint = { host: string; port: number; username: string; password: string }
+type ApiEndpoint = { host: string; port: number; baseUrl: string; secret: string }
+type InterfaceAddress = { name: string; address: string; family: 'ipv4' | 'ipv6'; internal: boolean }
 type PluginTriggerEvent =
   | 'onEnabled'
   | 'onDisabled'
@@ -252,6 +255,7 @@ interface Plugins {
   OpenURI(uri: string): Promise<void>
   AbsolutePath(relativePath: string): Promise<string>
   CopyFile(src: string, dest: string): Promise<void>
+  Chmod(path: string, mode: number | string): Promise<void>
   MakeDir(path: string): Promise<void>
   ReadDir(path: string): Promise<Array<{ name: string; isDir: boolean; size: number }>>
   FileExists(path: string): Promise<boolean>
@@ -315,6 +319,7 @@ interface Plugins {
   HttpCancel(id: string): Promise<void>
 
   GetInterfaces(): Promise<string[]>
+  GetInterfaceAddresses(): Promise<InterfaceAddress[]>
   CheckPermissions(): Promise<boolean>
   SwitchPermissions(enable: boolean): Promise<void>
   GrantTUNPermission(path: string): Promise<void>
@@ -393,6 +398,7 @@ interface Plugins {
     config: Recordable
     proxies: Recordable[]
     getProxyEndpoint(): ProxyEndpoint | undefined
+    getApiEndpoint(protocol?: 'http' | 'ws'): ApiEndpoint
     onLogs: (handler: (data: { type: string; payload: string }) => void) => () => void
     onMemory: (handler: (data: { inuse: number; oslimit: number }) => void) => () => void
     onTraffic: (handler: (data: { down: number; up: number }) => void) => () => void
