@@ -49,7 +49,7 @@
   {
     "id": "plugin-hghub-huangguo",
     "name": "黄果短剧",
-    "version": "v1.0.0",
+    "version": "v1.0.1",
     "group": "NSFW",
     "description": "基于 HGhub HPP 1.0 宿主适配层的黄果短剧插件，支持主站/镜像线路切换、首页/分类/搜索、封面解密、内置 HLS 播放与外部播放器调用。",
     "author": "",
@@ -57,7 +57,7 @@
     "type": "Http",
     "url": "https://raw.githubusercontent.com/GUI-for-Cores/Plugin-Hub/main/plugins/Extra/plugin-hghub-huangguo.js",
     "path": "data/plugins/plugin-hghub-huangguo.js",
-    "hash": "d81bfaec9eeb66b6670ededf45e40b67b3a4a0c97e8a1a124f1fa8c33765efac",
+    "hash": "7269458a96f3e8fd355dacb6ace5769462ae57f8526b7c4d1940db694a63b80b",
     "triggers": ["on::manual"],
     "hasUI": true,
     "menus": {

@@ -124,7 +124,6 @@ const createStorage = () => {
   }
 
   const persist = async () => {
-    await Plugins.MakeDir(PATH).catch(() => {})
     await Plugins.WriteFile(STORAGE_FILE, JSON.stringify(cache || {}, null, 2))
   }
 
@@ -564,7 +563,6 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
           const plain = await decryptAesCbc(base64ToBytes(b64), entry.transform)
           outB64 = bytesToBase64(plain)
         }
-        await Plugins.MakeDir(COVERS_DIR).catch(() => {})
         await Plugins.WriteFile(coverPath, outB64, { Mode: 'Binary' })
       }
       return res.file(coverPath, { 'Cache-Control': 'public, max-age=86400' })
@@ -630,7 +628,6 @@ const createMediaProxy = (serverId, getPort, getHeaders) => {
 }
 
 const ensureHlsJs = async () => {
-  await Plugins.MakeDir(PATH).catch(() => {})
   if (await Plugins.FileExists(HLS_JS_FILE)) return
   await Plugins.Download(HLS_JS_URL, HLS_JS_FILE)
 }
@@ -655,7 +652,6 @@ const loadModule = async () => {
 
 const ensureSourceModule = async () => {
   if (sourceModule) return
-  await Plugins.MakeDir(PATH).catch(() => {})
   if (!(await Plugins.FileExists(SOURCE_FILE))) await Plugins.Download(SOURCE_URL, SOURCE_FILE)
   await loadModule()
 }
@@ -893,7 +889,7 @@ export default (Plugin) => {
 
   const ensureInitialized = async () => {
     await proxy.start()
-    await ensureHlsJs().catch((err) => console.warn('[huanguo] hls.min.js 下载失败：', err))
+    await ensureHlsJs()
     await ensureSourceModule()
     if (initialized && source) return
     source ||= await sourceModule.default(host.hg)
@@ -1062,7 +1058,6 @@ export default (Plugin) => {
           currentProxyM3u8.value = ''
           currentStreamUrl.value = ''
           try {
-            await ensureHlsJs().catch(() => {})
             const { ctx } = createCallContext(20000)
             const info = await source.media.resolvePlayback({ mediaId: detail.value.id, episodeId: epId, codecs: getCodecOrder() }, ctx)
             streams.value = info.streams || []
@@ -1250,7 +1245,6 @@ export default (Plugin) => {
 
   const onInstall = async () => {
     checkClientVersion()
-    await Plugins.MakeDir(PATH).catch(() => {})
     await Plugins.Download(SOURCE_URL, SOURCE_FILE)
     await Plugins.Download(HLS_JS_URL, HLS_JS_FILE)
     await loadModule()
@@ -1259,7 +1253,6 @@ export default (Plugin) => {
 
   const Update = async () => {
     checkClientVersion()
-    await Plugins.MakeDir(PATH).catch(() => {})
     await Plugins.Download(SOURCE_URL, SOURCE_FILE)
     await Plugins.Download(HLS_JS_URL, HLS_JS_FILE)
     await loadModule()
